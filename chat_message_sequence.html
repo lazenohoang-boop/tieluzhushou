@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>聊天消息完整时序图</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+      background: #0b1020;
+      color: #e5e7eb;
+    }
+    .wrap {
+      max-width: 1800px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    h1 {
+      margin: 0 0 16px 0;
+      font-size: 28px;
+    }
+    .tips {
+      margin-bottom: 16px;
+      color: #cbd5e1;
+      line-height: 1.7;
+    }
+    .panel {
+      background: #111827;
+      border-radius: 16px;
+      padding: 20px;
+      overflow: auto;
+      box-shadow: 0 10px 30px rgba(0,0,0,.25);
+    }
+    .mermaid {
+      min-width: 1600px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>聊天消息完整时序图</h1>
+    <div class="tips">
+      本文件适合平时直接双击查看。Visio 使用时，优先导入同目录下的 SVG 文件；需要再次修改结构时，可编辑 .mmd 文本。
+    </div>
+    <div class="panel">
+      <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant V as 前端(Vue3)
+    participant A as FastAPI /chat/stream
+    participant S as agent.py(chat_with_agent_stream)
+    participant C as ConversationStorage
+    participant R as Redis
+    participant P as PostgreSQL
+    participant W as Agent Worker(agent.astream)
+    participant T as tools.py
+    participant G as rag_pipeline.py
+    participant M as Milvus
+    participant L as LLM
+
+    U->>V: 输入问题并发送
+    V->>V: 追加用户气泡 / 创建思考中气泡 / AbortController
+    V->>A: POST /chat/stream {message, session_id}
+
+    A->>S: 调用 chat_with_agent_stream
+    S->>C: load(session_id)
+    C->>R: 先查 Redis
+    alt Redis 命中
+        R-->>C: 返回历史消息
+    else Redis 未命中
+        C->>P: 查 ChatSession / ChatMessage
+        P-->>C: 返回历史消息
+        C->>R: 回填缓存
+    end
+    C-->>S: 返回历史消息
+
+    S->>S: reset_tool_call_guards / 创建 output_queue
+    S->>T: set_rag_step_queue(_RagStepProxy)
+    S->>W: asyncio.create_task(_agent_worker)
+    A-->>V: 建立 SSE(text/event-stream)
+
+    par Agent 后台生成
+        W->>L: agent.astream(messages)
+        alt 普通回答
+            L-->>W: AIMessageChunk(content)
+            W->>S: output_queue.put(content)
+        else 触发知识库工具
+            L-->>W: tool_call(search_knowledge_base)
+            W->>T: 调用 search_knowledge_base(query)
+            T->>G: run_rag_graph(query)
+            G->>T: emit_rag_step("检索中")
+            T->>S: queue.put_nowait({type:"rag_step"})
+            G->>M: Dense + Sparse 检索
+            M-->>G: 初始召回结果
+            G->>T: emit_rag_step("相关性评估")
+            T->>S: queue.put_nowait({type:"rag_step"})
+            alt 需要查询重写
+                G->>T: emit_rag_step("重写查询")
+                T->>S: queue.put_nowait({type:"rag_step"})
+                G->>M: 再次检索
+                M-->>G: 扩展召回结果
+            else 不需要重写
+                G->>G: 直接后处理
+            end
+            G->>G: rerank / auto-merging / 组装 rag_trace
+            G-->>T: docs + rag_trace
+            T-->>W: Retrieved Chunks
+            W->>L: 基于工具结果继续生成回答
+            loop 逐 token 输出
+                L-->>W: AIMessageChunk(content)
+                W->>S: output_queue.put(content)
+            end
+        end
+        W->>S: output_queue.put(None)
+    and 主 SSE 转发
+        loop 持续取队列事件
+            S->>S: await output_queue.get()
+            alt rag_step
+                S-->>A: yield SSE rag_step
+                A-->>V: SSE rag_step
+                V->>V: 更新思考步骤
+            else content
+                S-->>A: yield SSE content
+                A-->>V: SSE content
+                V->>V: 追加机器人文本
+            else error
+                S-->>A: yield SSE error
+                A-->>V: SSE error
+                V->>V: 显示错误
+            end
+        end
+    end
+
+    S->>T: get_last_rag_context(clear=True)
+    alt 存在 rag_trace
+        S-->>A: yield SSE trace
+        A-->>V: SSE trace
+        V->>V: 保存 ragTrace
+    end
+
+    S-->>A: yield [DONE]
+    A-->>V: SSE [DONE]
+    V->>V: 结束流式读取 / isLoading=false
+
+    S->>C: save(session_id, messages + AIMessage, rag_trace)
+    C->>P: 写入 ChatSession / ChatMessage
+    C->>R: set_json / delete(chat_sessions:all)
+    C-->>S: 保存完成
+
+    alt 用户点击停止回答
+        V-xA: abortController.abort()
+        A-xS: GeneratorExit
+        S->>W: cancel agent_task
+        V->>V: 显示已终止回答
+    end
+      </pre>
+    </div>
+  </div>
+  <script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({ startOnLoad: true, theme: 'dark', securityLevel: 'loose' });
+  </script>
+</body>
+</html>

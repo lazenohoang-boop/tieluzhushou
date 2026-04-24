@@ -1,0 +1,37 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+*.pyo
+*.pyd
+build/
+dist/
+wheels/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Virtual environments and local env
+.venv/
+.env
+.env.*
+!.env.example
+
+# IDE / editor files
+.idea/
+.vscode/
+
+# Local runtime data
+volumes/
+backend/data/documents/
+*.log
+
+# Local duplicate / extracted workspace leftovers
+SuperMew-main/
+
+# OS / tool files
+.DS_Store
+.ace-tool/

@@ -1,0 +1,1 @@
+uv run python -m uvicorn backend.core.app:app --host 127.0.0.1 --port 8001
