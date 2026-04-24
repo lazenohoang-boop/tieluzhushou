@@ -28,6 +28,7 @@ htmlcov/
 volumes/
 backend/data/documents/
 *.log
+frontend/railway_frontend_redesign.zip
 
 # Local duplicate / extracted workspace leftovers
 SuperMew-main/
